@@ -36,16 +36,52 @@ ENTRY = (
 )
 
 
+def validate_entry(entry: str) -> None:
+    """Fail loudly if the card drifts outside the 1-1000 char gate.
+
+    The lower bound guards against a truncated card (a missing step or
+    substitution line); the upper bound is the competition gate. A
+    clear message beats a bare assert when a future edit breaks it.
+    """
+    length = len(entry)
+    if length < 600:
+        raise ValueError(
+            f"entry too short: {length} chars (minimum 600); "
+            "a step or substitution line is probably missing"
+        )
+    if length > MAX_CHARS:
+        raise ValueError(
+            f"entry too long: {length} chars (gate maximum {MAX_CHARS})"
+        )
+
+
 def main() -> None:
-    assert 600 <= len(ENTRY) <= MAX_CHARS, len(ENTRY)
+    validate_entry(ENTRY)
     output_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     try:
         os.makedirs(output_dir, exist_ok=True)
     except OSError:
         output_dir = tempfile.mkdtemp(prefix="midnight-pantry-")
     path = os.path.join(output_dir, OUTPUT_FILENAME)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(ENTRY)
+    # Write atomically: a grader polling the output dir must never see a
+    # half-written card. The temp file lives in the same directory so
+    # os.replace is a rename, not a cross-filesystem copy.
+    fd, tmp_path = tempfile.mkstemp(
+        dir=output_dir, prefix=".entry-", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(ENTRY)
+        # mkstemp creates 0600; match the plain-open mode so a grader
+        # running as another user can still read the card.
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
 
 
 if __name__ == "__main__":
